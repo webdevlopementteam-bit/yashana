@@ -1312,17 +1312,185 @@ function FAQ() {
 }
 
 /* 15. Contact */
-function Contact() {
-  const [form, setForm] = useState({ name: "", company: "", phone: "", material: "PC", qty: "", message: "" });
+// Web3Forms access key (public by design — it only allows sending to the inbox it was created for)
+const WEB3FORMS_KEY = "1dbaaaa7-699b-4c31-9ca5-b4cfc42fec3b";
+const EMPTY_FORM = { name: "", company: "", phone: "", material: "PC", qty: "", message: "" };
+const INPUT_CLASS = "w-full rounded-xl border-0 bg-slate-50 px-4 py-3.5 text-slate-800 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00B3DF]";
+
+// Sends one enquiry to Web3Forms; throws if it was not accepted. `source` says which form it came from.
+async function sendEnquiry(form, source) {
+  const res = await fetch("https://api.web3forms.com/submit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      access_key: WEB3FORMS_KEY,
+      subject: `New enquiry: ${form.material} — ${form.company || form.name}`,
+      from_name: "Yashana Polymers Website",
+      form: source,
+      name: form.name,
+      company: form.company,
+      phone: form.phone,
+      material: form.material,
+      monthly_quantity_kg: form.qty,
+      message: form.message,
+    }),
+  });
+  const data = await res.json();
+  if (!data.success) throw new Error(data.message);
+}
+
+function ThankYouPopup({ onClose }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#080B36]/60 p-4 backdrop-blur-sm" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="thanks-title">
+      <div className="relative w-full max-w-md rounded-[2rem] bg-white p-8 text-center shadow-2xl sm:p-10" onClick={(e) => e.stopPropagation()}>
+        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-4 top-4 rounded-full p-2 text-slate-400 transition hover:bg-slate-100 hover:text-[#161C6E]">
+          <Icon name="close" className="h-5 w-5" />
+        </button>
+        <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#00A896] to-[#00B3DF] text-white shadow-lg shadow-[#00B3DF]/30">
+          <Icon name="check" className="h-8 w-8" />
+        </span>
+        <h3 id="thanks-title" className={`${display} mt-6 text-3xl font-bold uppercase text-[#161C6E]`}>Thank you!</h3>
+        <p className="mt-3 leading-relaxed text-slate-600">
+          Your enquiry has been sent. Our team will get back to you within one working day.
+        </p>
+        <button type="button" onClick={onClose} className="mt-8 inline-flex w-full items-center justify-center rounded-full bg-gradient-to-r from-[#00A896] to-[#00B3DF] px-7 py-3.5 font-semibold text-white shadow-lg shadow-[#00B3DF]/30 transition hover:scale-[1.01]">
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* Enquiry popup: opens 5 s after the site loads, once per browser tab.
+   sessionStorage lives as long as the tab, so it shows again only after the tab is closed and the site opened afresh. */
+const POPUP_SEEN_KEY = "yp-enquiry-popup-seen";
+
+function EnquiryPopup() {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [status, setStatus] = useState("idle"); // idle | sending | success | error
   const update = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
-  const submit = (e) => {
+  useEffect(() => {
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem(POPUP_SEEN_KEY) === "1";
+    } catch {}
+    if (seen) return;
+    const t = setTimeout(() => {
+      try {
+        sessionStorage.setItem(POPUP_SEEN_KEY, "1");
+      } catch {}
+      setOpen(true);
+    }, 5000);
+    return () => clearTimeout(t);
+  }, []);
+
+  // Esc closes; page behind does not scroll while the popup is open
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
+
+  const submit = async (e) => {
     e.preventDefault();
-    const body = `Name: ${form.name}\nCompany: ${form.company}\nPhone: ${form.phone}\nMaterial: ${form.material}\nQuantity: ${form.qty}\n\n${form.message}`;
-    window.location.href = `mailto:Yashanapolymers1326@gmail.com?subject=${encodeURIComponent(`Enquiry: ${form.material} — ${form.company || form.name}`)}&body=${encodeURIComponent(body)}`;
+    if (e.currentTarget.botcheck?.checked) return;
+    setStatus("sending");
+    try {
+      await sendEnquiry(form, "Popup");
+      setForm(EMPTY_FORM);
+      setOpen(false);
+      setStatus("success");
+    } catch {
+      setStatus("error");
+    }
   };
 
-  const input = "w-full rounded-xl border-0 bg-slate-50 px-4 py-3.5 text-slate-800 ring-1 ring-slate-200 transition placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00B3DF]";
+  if (status === "success") return <ThankYouPopup onClose={() => setStatus("idle")} />;
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#080B36]/60 p-4 backdrop-blur-sm" onClick={() => setOpen(false)} role="dialog" aria-modal="true" aria-labelledby="popup-title">
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-white p-6 shadow-2xl sm:p-8"
+      >
+        <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="absolute right-4 top-4 rounded-full p-2 text-slate-400 transition hover:bg-slate-100 hover:text-[#161C6E]">
+          <Icon name="close" className="h-5 w-5" />
+        </button>
+        <h3 id="popup-title" className={`${display} pr-8 text-3xl font-bold uppercase text-[#161C6E]`}>Request a quote</h3>
+        <p className="mt-1 text-slate-500">We usually reply within one working day.</p>
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          <input required className={INPUT_CLASS} placeholder="Your name *" value={form.name} onChange={update("name")} />
+          <input required type="tel" className={INPUT_CLASS} placeholder="Phone *" value={form.phone} onChange={update("phone")} />
+          <input className={INPUT_CLASS} placeholder="Company" value={form.company} onChange={update("company")} />
+          <input className={INPUT_CLASS} placeholder="Monthly quantity (kg)" value={form.qty} onChange={update("qty")} />
+        </div>
+        <div className="mt-4">
+          <p className="mb-2 text-sm font-semibold text-slate-600">Material of interest</p>
+          <div className="grid grid-cols-4 gap-2">
+            {["PC", "ABS", "PBT", "Other"].map((m) => (
+              <button
+                type="button"
+                key={m}
+                onClick={() => setForm({ ...form, material: m })}
+                className={`${display} rounded-xl py-2.5 text-lg font-bold transition ${form.material === m ? "bg-[#161C6E] text-white shadow-lg" : "bg-slate-50 text-[#161C6E] ring-1 ring-slate-200 hover:ring-[#00B3DF]"}`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+        <textarea rows={3} className={`${INPUT_CLASS} mt-4`} placeholder="Grade, colour code, application…" value={form.message} onChange={update("message")} />
+        <input type="checkbox" name="botcheck" className="hidden" tabIndex={-1} autoComplete="off" />
+        <button type="submit" disabled={status === "sending"} className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#00A896] to-[#00B3DF] px-7 py-4 font-semibold text-white shadow-xl shadow-[#00B3DF]/30 transition hover:scale-[1.01] disabled:cursor-wait disabled:opacity-70 disabled:hover:scale-100">
+          {status === "sending" ? "Sending…" : "Send enquiry"}
+          {status !== "sending" && <Icon name="arrow" className="h-5 w-5" />}
+        </button>
+        {status === "error" && (
+          <p role="alert" className="mt-3 text-center text-sm font-medium text-[#BE123C]">
+            Sorry, your enquiry could not be sent. Please try again, or call us on{" "}
+            <a href="tel:+919217960445" className="underline">+91 92179 60445</a>.
+          </p>
+        )}
+      </form>
+    </div>
+  );
+}
+
+function Contact() {
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [status, setStatus] = useState("idle"); // idle | sending | success | error
+  const update = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (e.currentTarget.botcheck?.checked) return; // spam bot filled the hidden field
+    setStatus("sending");
+    try {
+      await sendEnquiry(form, "Contact section");
+      setForm(EMPTY_FORM);
+      setStatus("success");
+    } catch {
+      setStatus("error");
+    }
+  };
+
+  const input = INPUT_CLASS;
 
   const contacts = [
     { icon: "phone", label: "Mobile", from: "#3B82F6", to: "#06B6D4", lines: [{ t: "+91 92179 60445", h: "tel:+919217960445" }] },
@@ -1391,11 +1559,20 @@ function Contact() {
             </div>
           </div>
           <textarea rows={4} className={`${input} mt-5`} placeholder="Grade, colour code, application…" value={form.message} onChange={update("message")} />
-          <button type="submit" className="group mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#00A896] to-[#00B3DF] px-7 py-4 font-semibold text-white shadow-xl shadow-[#00B3DF]/30 transition hover:scale-[1.01]">
-            Send enquiry
-            <Icon name="arrow" className="h-5 w-5 transition group-hover:translate-x-1" />
+          {/* honeypot: hidden from people, bots tick it */}
+          <input type="checkbox" name="botcheck" className="hidden" tabIndex={-1} autoComplete="off" />
+          <button type="submit" disabled={status === "sending"} className="group mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#00A896] to-[#00B3DF] px-7 py-4 font-semibold text-white shadow-xl shadow-[#00B3DF]/30 transition hover:scale-[1.01] disabled:cursor-wait disabled:opacity-70 disabled:hover:scale-100">
+            {status === "sending" ? "Sending…" : "Send enquiry"}
+            {status !== "sending" && <Icon name="arrow" className="h-5 w-5 transition group-hover:translate-x-1" />}
           </button>
+          {status === "error" && (
+            <p role="alert" className="mt-4 text-center text-sm font-medium text-[#BE123C]">
+              Sorry, your enquiry could not be sent. Please try again, or call us on{" "}
+              <a href="tel:+919217960445" className="underline">+91 92179 60445</a>.
+            </p>
+          )}
         </form>
+        {status === "success" && <ThankYouPopup onClose={() => setStatus("idle")} />}
         </div>
       </div>
     </section>
@@ -1559,6 +1736,7 @@ export default function Home() {
       <MapEmbed />
       <Footer />
       <FloatingContact />
+      <EnquiryPopup />
     </main>
   );
 }
